@@ -65,6 +65,53 @@ defmodule HimaApi.StateTest do
     assert vehicle.climate_state.seat_heater_left == nil
   end
 
+  test "maps DC charging power/voltage/current as integers" do
+    id = System.unique_integer([:positive])
+    on_exit(fn -> :persistent_term.erase({HimaApi.ChargeEnergy, id}) end)
+
+    dynamic = %{
+      "vehicleStatus" => %{
+        "soc" => 62,
+        "totalMileage" => 100,
+        "speed" => 0.0,
+        "connectStatus" => 1,
+        "status" => 1,
+        "lastUpdatedAt" => 1_700_000_000_000,
+        "avgEgyCnse" => 16.3
+      },
+      "charge" => %{
+        "soc" => 62,
+        "vcuCltcRemainingMileage" => 418,
+        "maxSocPercent" => 90,
+        "dcChargeStatus" => 6,
+        "dcChargeGunConnectStatus" => 2,
+        "chargeType" => 2,
+        "dcChargeCurrent" => 182.2,
+        "chargeVoltage" => 663.1,
+        "chargePower" => 0.0,
+        "chargeConStatus" => 1
+      },
+      "hvac" => %{"insideTemp" => 200, "outsideTemp" => 200},
+      "location" => %{
+        "location" => %{"latitude" => 22.0, "longitude" => 113.0},
+        "lastUpdatedAt" => 1_700_000_000_000
+      },
+      "door" => %{"centerLock" => 0},
+      "tire" => %{},
+      "window" => %{}
+    }
+
+    vehicle =
+      State.build(%TeslaApi.Vehicle{id: id, display_name: "test", profile: %{}}, dynamic)
+
+    assert vehicle.charge_state.charging_state == "Charging"
+    assert vehicle.charge_state.charger_power == 121
+    assert vehicle.charge_state.charger_voltage == 663
+    assert vehicle.charge_state.charger_actual_current == 182
+    assert vehicle.charge_state.charger_phases == 1
+    assert vehicle.charge_state.fast_charger_present == true
+  end
+
   test "keeps valid zero SoC and normal temperatures" do
     dynamic = %{
       "vehicleStatus" => %{
