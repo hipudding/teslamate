@@ -93,9 +93,9 @@ defmodule HimaApi.State do
       battery_level: level(ch["soc"]),
       usable_battery_level: level(ch["soc"]),
       charging_state: charging_state,
-      charger_power: power,
-      charger_voltage: voltage,
-      charger_actual_current: if(is_number(current) and current > 0, do: current),
+      charger_power: int_round(power),
+      charger_voltage: int_round(voltage),
+      charger_actual_current: if(is_number(current) and current > 0, do: round(current)),
       charger_phases: charger_phases(ch),
       charge_energy_added:
         ChargeEnergy.estimate(vehicle_id, ch, charging_state, efficiency, timestamp),
@@ -508,6 +508,11 @@ defmodule HimaApi.State do
       _ -> nil
     end
   end
+
+  # TeslaMate 的 charges 表把充电功率/电压/电流存成 integer；
+  # HIMA 的 DC 电流/电压是小数，必须取整后交给 Ecto。
+  defp int_round(value) when is_number(value), do: round(value)
+  defp int_round(_), do: nil
 
   defp first_positive(values) do
     Enum.find_value(values, fn value ->
