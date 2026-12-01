@@ -9,43 +9,47 @@ defmodule HimaApi.ChargeEnergyTest do
     %{id: id}
   end
 
-  defp charge(range), do: %{"vcuCltcRemainingMileage" => range}
-
-  test "accumulates range delta from the first charging snapshot", %{id: id} do
-    assert ChargeEnergy.estimate(id, charge(500), "Charging", 0.16, 1000) == 0.0
-    assert ChargeEnergy.estimate(id, charge(520), "Charging", 0.16, 6000) == 3.2
-    assert ChargeEnergy.estimate(id, charge(530), "Charging", 0.16, 11_000) == 4.8
+  # 100 kW × 5 s = 0.1389 kWh
+  test "integrates charger power over time", %{id: id} do
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 1_000) == 0.0
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 6_000) == 0.139
+    assert ChargeEnergy.estimate(id, 60.0, "Charging", 11_000) == 0.222
   end
 
   test "is idempotent for the same snapshot timestamp", %{id: id} do
-    assert ChargeEnergy.estimate(id, charge(500), "Charging", 0.16, 1000) == 0.0
-    assert ChargeEnergy.estimate(id, charge(520), "Charging", 0.16, 6000) == 3.2
-    assert ChargeEnergy.estimate(id, charge(999), "Charging", 0.16, 6000) == 3.2
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 1_000) == 0.0
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 6_000) == 0.139
+    assert ChargeEnergy.estimate(id, 999.0, "Charging", 6_000) == 0.139
   end
 
-  test "never decreases when range fluctuates", %{id: id} do
-    ChargeEnergy.estimate(id, charge(500), "Charging", 0.16, 1000)
-    assert ChargeEnergy.estimate(id, charge(540), "Charging", 0.16, 6000) == 6.4
-    assert ChargeEnergy.estimate(id, charge(530), "Charging", 0.16, 11_000) == 6.4
+  test "ignores stale snapshots and zero/missing power", %{id: id} do
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 1_000) == 0.0
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 6_000) == 0.139
+    assert ChargeEnergy.estimate(id, 999.0, "Charging", 5_000) == 0.139
+    assert ChargeEnergy.estimate(id, nil, "Charging", 11_000) == 0.139
+    assert ChargeEnergy.estimate(id, 0.0, "Charging", 16_000) == 0.139
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 21_000) == 0.278
   end
 
   test "keeps the final value while plugged and resets on disconnect", %{id: id} do
-    ChargeEnergy.estimate(id, charge(500), "Charging", 0.16, 1000)
-    assert ChargeEnergy.estimate(id, charge(520), "Charging", 0.16, 6000) == 3.2
-    assert ChargeEnergy.estimate(id, charge(520), "Complete", 0.16, 11_000) == 3.2
-    assert ChargeEnergy.estimate(id, charge(520), "Disconnected", 0.16, 16_000) == nil
-    assert ChargeEnergy.estimate(id, charge(600), "Charging", 0.16, 21_000) == 0.0
-    assert ChargeEnergy.estimate(id, charge(610), "Charging", 0.16, 26_000) == 1.6
+    ChargeEnergy.estimate(id, 100.0, "Charging", 1_000)
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 6_000) == 0.139
+    assert ChargeEnergy.estimate(id, 0.0, "Complete", 11_000) == 0.139
+    assert ChargeEnergy.estimate(id, 0.0, "Disconnected", 16_000) == nil
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 21_000) == 0.0
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 26_000) == 0.139
   end
 
-  test "keeps the baseline until efficiency becomes available", %{id: id} do
-    assert ChargeEnergy.estimate(id, charge(500), "Charging", nil, 1000) == 0.0
-    assert ChargeEnergy.estimate(id, charge(520), "Charging", nil, 6000) == 0.0
-    assert ChargeEnergy.estimate(id, charge(520), "Charging", 0.16, 11_000) == 3.2
+  test "does not carry energy into a new session after Complete", %{id: id} do
+    ChargeEnergy.estimate(id, 100.0, "Charging", 1_000)
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 6_000) == 0.139
+    assert ChargeEnergy.estimate(id, 0.0, "Complete", 11_000) == 0.139
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 60_000) == 0.0
+    assert ChargeEnergy.estimate(id, 100.0, "Charging", 65_000) == 0.139
   end
 
   test "returns nil without an active charging session", %{id: id} do
-    assert ChargeEnergy.estimate(id, charge(500), nil, 0.16, 1000) == nil
-    assert ChargeEnergy.estimate(id, charge(500), "Disconnected", 0.16, 1000) == nil
+    assert ChargeEnergy.estimate(id, 100.0, nil, 1_000) == nil
+    assert ChargeEnergy.estimate(id, 100.0, "Disconnected", 1_000) == nil
   end
 end
