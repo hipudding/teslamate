@@ -45,8 +45,7 @@ defmodule HimaApi.State do
            moving?(vs))
 
     # HIMA 的平均能耗（kWh/100km）用于 TeslaMate 的 cars.efficiency。
-    # 只在车辆上线时由 profile_attributes/update_car 落库；同时用于
-    # 充电电量的续航差估算。
+    # 只在车辆上线时由 profile_attributes/update_car 落库。
     efficiency = efficiency(vs["avgEgyCnse"])
 
     meta =
@@ -58,7 +57,7 @@ defmodule HimaApi.State do
     %TV{
       meta
       | state: if(online?, do: "online", else: "asleep"),
-        charge_state: charge_state(ch, door, timestamp, meta.id, efficiency, charging_state),
+        charge_state: charge_state(ch, door, timestamp, meta.id, charging_state),
         climate_state: climate_state(vs, hv, ch, door, seat, timestamp),
         drive_state: drive_state(vs, loc, timestamp),
         vehicle_config: vehicle_config(meta, vs, door, win, seat),
@@ -68,11 +67,12 @@ defmodule HimaApi.State do
 
   # ---------- charge_state ----------
 
-  defp charge_state(ch, door, timestamp, vehicle_id, efficiency, charging_state) do
+  defp charge_state(ch, door, timestamp, vehicle_id, charging_state) do
     status = charging_status(ch)
     gun = gun_connected?(ch)
     current = first_positive([ch["dcChargeCurrent"], ch["acChargeCurrent"], ch["chargeCurrent"]])
     voltage = first_positive([ch["chargeVoltage"], ch["chargerVolt"], ch["chargerInputVolt"]])
+    phases = charger_phases(ch)
 
     power =
       case num(ch["chargePower"]) do
@@ -80,7 +80,7 @@ defmodule HimaApi.State do
           power
 
         _ when is_number(current) and is_number(voltage) and current > 0 and voltage > 0 ->
-          Float.round(voltage * current / 1000, 3)
+          Float.round(voltage * current * (phases || 1) / 1000, 3)
 
         _ when status in @charging_statuses ->
           0.0
@@ -96,9 +96,8 @@ defmodule HimaApi.State do
       charger_power: int_round(power),
       charger_voltage: int_round(voltage),
       charger_actual_current: if(is_number(current) and current > 0, do: round(current)),
-      charger_phases: charger_phases(ch),
-      charge_energy_added:
-        ChargeEnergy.estimate(vehicle_id, ch, charging_state, efficiency, timestamp),
+      charger_phases: phases,
+      charge_energy_added: ChargeEnergy.estimate(vehicle_id, power, charging_state, timestamp),
       charge_rate: nil,
       time_to_full_charge: time_to_full_charge(ch["remainChargeTime"]),
       charge_port_door_open: bool01(door["chargeHood"]),

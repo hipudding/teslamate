@@ -2,26 +2,31 @@ defmodule HimaApi.ChargeEnergy do
   @moduledoc """
   充电电量（电池侧）估算。
 
-  HIMA `dynamic-infos` 没有累计充电电量字段。这里在充电会话内用
-  “续航增量 × 平均能耗” 估算累计 `charge_energy_added`，写入
-  `TeslaApi.Vehicle.State.Charge`；TeslaMate 现有的 `charges` /
-  `charging_processes` 统计无需修改。
+  HIMA `dynamic-infos` 没有累计充电电量字段，但提供实时充电功率。
+  这里在充电会话内按时间积分 `charger_power`，得到累计
+  `charge_energy_added`，写入 `TeslaApi.Vehicle.State.Charge`；
+  TeslaMate 现有的 `charges` / `charging_processes` 统计无需修改。
+
+  不用“续航增量 × 平均能耗”的原因：平均能耗是行车能耗，充电时
+  续航增长与电池实际输入能量并不等价，容易高估（曾出现 added
+  大于 used）。按功率积分与 TeslaMate 计算 `charge_energy_used`
+  使用同一组电压/电流/功率数据，量级一致。
 
   状态保存在 `:persistent_term`（每辆车一个 key），不引入额外进程。
   估算只在充电会话期间使用；断开后清除，下一次充电重新取基线。
   """
 
-  @range_keys ~w(vcuCltcRemainingMileage vcuSumRemainingMileage vcuWltcRemainingMileage vcuNedcRemainingMileage)
   @charging_states ~w(Starting Charging)
   @finished_states ~w(Complete Stopped)
+  @ms_per_hour 3_600_000
 
   @doc """
   返回当前充电会话累计估算电量（kWh）。
 
-  `charging_state` 是 `HimaApi.State` 计算出的状态字符串；
-  `efficiency` 是 `avgEgyCnse / 100`（kWh/km），可以为 nil。
+  `power` 是 `HimaApi.State` 计算出的充电功率（kW），可以为 nil。
+  `timestamp` 是 HIMA 快照时间（毫秒）。
   """
-  def estimate(vehicle_id, charge, charging_state, efficiency, timestamp) do
+  def estimate(vehicle_id, power, charging_state, timestamp) do
     key = key(vehicle_id)
     state = :persistent_term.get(key, nil)
 
@@ -30,80 +35,72 @@ defmodule HimaApi.ChargeEnergy do
         energy(state)
 
       charging_state == "Disconnected" ->
-        reset(key, state)
+        reset(key)
         nil
 
       charging_state in @charging_states ->
-        charge_iteration(key, state, charge, efficiency, timestamp, charging_state)
+        charging_iteration(key, state, power, timestamp)
 
       charging_state in @finished_states ->
-        finish_iteration(key, state, timestamp, charging_state)
+        finish_iteration(key, state, timestamp)
 
       true ->
         energy(state)
     end
   end
 
-  defp charge_iteration(key, state, charge, efficiency, timestamp, status) do
-    stale? = state && state.last_ts && timestamp && timestamp < state.last_ts
-    same? = state && state.last_ts && timestamp && timestamp == state.last_ts
+  defp charging_iteration(key, state, power, timestamp) do
+    stale? = !!(state && state.last_ts && timestamp && timestamp < state.last_ts)
+    same? = !!(state && state.last_ts && timestamp && timestamp == state.last_ts)
 
     cond do
-      stale? ->
+      stale? or same? ->
         energy(state)
 
-      same? ->
-        energy(state)
-
-      state && state.phase in [:charging, :finished] && is_number(state.baseline_km) ->
-        state = advance(state, range_km(charge), efficiency, timestamp, status)
+      state && state.phase == :charging ->
+        state = advance(state, power, timestamp)
         :persistent_term.put(key, state)
         energy(state)
 
       true ->
-        state = %{
-          phase: :charging,
-          baseline_km: range_km(charge),
-          last_energy: 0.0,
-          last_ts: timestamp,
-          last_status: status
-        }
-
+        # 新充电会话（或上一会话已结束）：从 0 开始，避免把
+        # Complete 之后的无充电时间积分进新会话。
+        state = %{phase: :charging, last_energy: 0.0, last_ts: timestamp}
         :persistent_term.put(key, state)
         energy(state)
     end
   end
 
-  defp finish_iteration(_key, nil, _timestamp, _status), do: nil
+  defp finish_iteration(_key, nil, _timestamp), do: nil
 
-  defp finish_iteration(key, state, timestamp, status) do
-    stale? = state.last_ts && timestamp && timestamp < state.last_ts
-    same? = state.last_ts && timestamp && timestamp == state.last_ts
+  defp finish_iteration(key, state, timestamp) do
+    stale? = !!(state.last_ts && timestamp && timestamp < state.last_ts)
+    same? = !!(state.last_ts && timestamp && timestamp == state.last_ts)
 
     if stale? or same? do
       energy(state)
     else
-      state = %{
-        state
-        | phase: :finished,
-          last_ts: timestamp || state.last_ts,
-          last_status: status
-      }
-
+      state = %{state | phase: :finished, last_ts: timestamp || state.last_ts}
       :persistent_term.put(key, state)
       energy(state)
     end
   end
 
-  defp advance(state, range, efficiency, timestamp, status) do
+  defp advance(state, power, timestamp) do
     last_energy =
-      if is_number(range) and is_number(efficiency) and efficiency > 0 do
-        max(state.last_energy, max(0.0, (range - state.baseline_km) * efficiency))
+      if is_number(power) and power > 0 and is_number(state.last_ts) and is_number(timestamp) and
+           timestamp > state.last_ts do
+        state.last_energy + power * (timestamp - state.last_ts) / @ms_per_hour
       else
         state.last_energy
       end
 
-    %{state | phase: :charging, last_energy: last_energy, last_ts: timestamp, last_status: status}
+    %{
+      state
+      | phase: :charging,
+        last_energy: last_energy,
+        last_ts: timestamp || state.last_ts
+    }
   end
 
   defp energy(%{phase: phase, last_energy: energy})
@@ -112,28 +109,7 @@ defmodule HimaApi.ChargeEnergy do
 
   defp energy(_), do: nil
 
-  defp reset(_key, nil), do: :ok
-  defp reset(key, _state), do: :persistent_term.erase(key)
-
-  defp range_km(charge) do
-    Enum.find_value(@range_keys, fn key ->
-      case num(charge[key]) do
-        value when is_number(value) and value > 0 and value not in [65535] -> value
-        _ -> nil
-      end
-    end)
-  end
-
-  defp num(value) when is_number(value), do: value
-
-  defp num(value) when is_binary(value) do
-    case Float.parse(value) do
-      {number, _} -> number
-      :error -> nil
-    end
-  end
-
-  defp num(_), do: nil
+  defp reset(key), do: :persistent_term.erase(key)
 
   defp key(vehicle_id), do: {__MODULE__, vehicle_id || :unknown}
 end
