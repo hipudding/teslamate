@@ -174,11 +174,17 @@ defmodule HimaApi.State do
   defp cable_state(nil), do: nil
 
   defp charger_phases(ch) do
-    cond do
-      is_number(num(ch["chargerInputIl3"])) and num(ch["chargerInputIl3"]) > 0 -> 3
-      is_number(num(ch["chargerInputIl2"])) and num(ch["chargerInputIl2"]) > 0 -> 2
-      is_number(num(ch["chargeVoltage"])) -> 1
-      true -> nil
+    # TeslaMate/Grafana 用 charger_phases 区分 AC/DC：DC 快充必须是
+    # NULL（或 0）；HIMA 的 chargeVoltage 在 DC 时也有值，不能据此判 AC。
+    if fast_charger?(ch, gun_connected?(ch)) do
+      nil
+    else
+      cond do
+        is_number(num(ch["chargerInputIl3"])) and num(ch["chargerInputIl3"]) > 0 -> 3
+        is_number(num(ch["chargerInputIl2"])) and num(ch["chargerInputIl2"]) > 0 -> 2
+        is_number(num(ch["chargeVoltage"])) -> 1
+        true -> nil
+      end
     end
   end
 

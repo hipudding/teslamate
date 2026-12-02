@@ -108,7 +108,7 @@ defmodule HimaApi.StateTest do
     assert vehicle.charge_state.charger_power == 121
     assert vehicle.charge_state.charger_voltage == 663
     assert vehicle.charge_state.charger_actual_current == 182
-    assert vehicle.charge_state.charger_phases == 1
+    assert vehicle.charge_state.charger_phases == nil
     assert vehicle.charge_state.fast_charger_present == true
   end
 
