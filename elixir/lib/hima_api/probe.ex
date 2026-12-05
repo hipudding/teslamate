@@ -71,7 +71,14 @@ defmodule HimaApi.Probe do
 
       {:error, reason} ->
         IO.puts("HIMA probe error: #{inspect(reason)}")
-        {:error, reason}
+
+        if System.monotonic_time(:millisecond) + interval_ms >= deadline do
+          IO.puts("HIMA probe: #{count} samples (last error)")
+          {:ok, count}
+        else
+          Process.sleep(interval_ms)
+          loop(bundle, vehicle_id, deadline, interval_ms, previous, count)
+        end
     end
   end
 
