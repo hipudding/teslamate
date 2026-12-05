@@ -35,6 +35,7 @@ defmodule HimaApi.State do
     seat = section(dynamic, "seat")
 
     timestamp = timestamp(dynamic, loc, vs)
+    position_timestamp = position_timestamp(dynamic, loc, vs)
     charging_state = charging_state(ch)
 
     # TeslaMate inserts a position when the vehicle becomes online; without
@@ -59,7 +60,7 @@ defmodule HimaApi.State do
       | state: if(online?, do: "online", else: "asleep"),
         charge_state: charge_state(ch, door, timestamp, meta.id, charging_state),
         climate_state: climate_state(vs, hv, ch, door, seat, timestamp),
-        drive_state: drive_state(vs, loc, timestamp),
+        drive_state: drive_state(vs, loc, position_timestamp),
         vehicle_config: vehicle_config(meta, vs, door, win, seat),
         vehicle_state: vehicle_state(meta, vs, door, tire, win, timestamp)
     }
@@ -430,6 +431,24 @@ defmodule HimaApi.State do
       loc["gpsTime"],
       vs["lastUpdatedAt"]
     ]) || System.system_time(:millisecond)
+  end
+
+  # 位置用“最新可用的时间戳”，避免顶层 lastUpdatedAt 比 location/GPS
+  # 时间旧时，TeslaMate 的 equal-timestamp dedupe 把新位置当成重复点。
+  defp position_timestamp(dynamic, loc, vs) do
+    latest_timestamp([
+      dynamic["lastUpdatedAt"],
+      loc["lastUpdatedAt"],
+      loc["gpsTime"],
+      vs["lastUpdatedAt"]
+    ]) || timestamp(dynamic, loc, vs)
+  end
+
+  defp latest_timestamp(values) do
+    case values |> Enum.map(&to_ms/1) |> Enum.reject(&is_nil/1) do
+      [] -> nil
+      timestamps -> Enum.max(timestamps)
+    end
   end
 
   defp first_timestamp(values) do

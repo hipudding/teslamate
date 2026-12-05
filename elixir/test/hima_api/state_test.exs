@@ -112,6 +112,38 @@ defmodule HimaApi.StateTest do
     assert vehicle.charge_state.fast_charger_present == true
   end
 
+  test "uses the newest available timestamp for drive positions" do
+    top = 1_700_000_000_000
+    loc = top + 30_000
+
+    dynamic = %{
+      "lastUpdatedAt" => top,
+      "vehicleStatus" => %{
+        "soc" => 60,
+        "totalMileage" => 100,
+        "speed" => 30,
+        "connectStatus" => 1,
+        "status" => 1,
+        "lastUpdatedAt" => top,
+        "avgEgyCnse" => 16.0
+      },
+      "charge" => %{"soc" => 60, "vcuCltcRemainingMileage" => 400},
+      "hvac" => %{"insideTemp" => 200, "outsideTemp" => 200},
+      "location" => %{
+        "location" => %{"latitude" => 22.0, "longitude" => 113.0},
+        "direction" => 90,
+        "lastUpdatedAt" => loc,
+        "gpsTime" => div(loc, 1000)
+      },
+      "door" => %{"centerLock" => 0},
+      "tire" => %{},
+      "window" => %{}
+    }
+
+    vehicle = State.build(meta(), dynamic)
+    assert vehicle.drive_state.timestamp == loc
+  end
+
   test "keeps valid zero SoC and normal temperatures" do
     dynamic = %{
       "vehicleStatus" => %{

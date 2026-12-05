@@ -430,11 +430,18 @@ defmodule TeslaMate.Vehicles.Vehicle do
           when is_number(now) and is_number(last) and now == last and state == :driving and
                  shift in ~w(D N R) ->
             # Some backends (e.g. HIMA) update their snapshot less often than
-            # TeslaMate polls. An unchanged timestamp means no new position:
-            # skip the insert and poll again after the normal driving interval.
-            # Gear changes (P/nil) still fall through so the drive can be closed.
-            {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
-             [broadcast_fetch(false), schedule_fetch(driving_interval(), data)]}
+            # TeslaMate polls. An unchanged timestamp usually means no new
+            # position, but only skip when the position content is unchanged
+            # too; a backend may update lat/lon/odometer while leaving its
+            # top-level timestamp behind.
+            if hima_backend?() and same_position?(vehicle, data.last_response) do
+              {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
+               [broadcast_fetch(false), schedule_fetch(driving_interval(), data)]}
+            else
+              {:keep_state,
+               %Data{data | last_response: vehicle, shown: observe_poll(vehicle, data)},
+               [broadcast_fetch(false), {:next_event, :internal, {:update, {:online, vehicle}}}]}
+            end
 
           {%Vehicle{drive_state: %Drive{timestamp: now}},
            %Data{last_response: %Vehicle{drive_state: %Drive{timestamp: last}}}}
@@ -2383,6 +2390,21 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     last_response_time != nil and DateTime.compare(last_response_time, stream_data.time) == :gt
   end
+
+  defp same_position?(
+         %Vehicle{drive_state: %Drive{} = a_drive, vehicle_state: %VehicleState{} = a_state},
+         %Vehicle{drive_state: %Drive{} = b_drive, vehicle_state: %VehicleState{} = b_state}
+       ) do
+    a_drive.latitude == b_drive.latitude and
+      a_drive.longitude == b_drive.longitude and
+      a_drive.heading == b_drive.heading and
+      a_drive.speed == b_drive.speed and
+      a_state.odometer == b_state.odometer
+  end
+
+  defp same_position?(_, _), do: false
+
+  defp hima_backend?, do: TeslaMate.VehicleApi.backend() == HimaApi.Adapter
 
   defp streaming?(%Data{stream_pid: pid}), do: is_pid(pid) and Process.alive?(pid)
 
