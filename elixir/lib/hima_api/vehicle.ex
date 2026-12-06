@@ -12,7 +12,7 @@ defmodule HimaApi.Vehicle do
 
   alias TeslaApi.{Auth, Error}
   alias TeslaApi.Vehicle, as: TV
-  alias HimaApi.{Omp, State}
+  alias HimaApi.{Omp, State, LastKnown}
   alias HimaApi.Auth, as: HimaAuth
 
   require Logger
@@ -40,7 +40,10 @@ defmodule HimaApi.Vehicle do
   def get(%Auth{token: raw}, id) do
     with {:ok, bundle} <- HimaAuth.parse_bundle(raw),
          {:ok, dynamic} <- fetch_dynamic(bundle, id) do
-      vehicle = State.build(vehicle_from_id(bundle, id), dynamic)
+      vehicle =
+        State.build(vehicle_from_id(bundle, id), dynamic)
+        |> LastKnown.apply()
+
       {:ok, maybe_minimal_asleep(vehicle)}
     else
       {:error, reason} -> normalize_error({:error, reason})
