@@ -112,9 +112,9 @@ defmodule HimaApi.StateTest do
     assert vehicle.charge_state.fast_charger_present == true
   end
 
-  test "uses the newest available timestamp for drive positions" do
-    top = 1_700_000_000_000
-    loc = top + 30_000
+  test "uses the location timestamp for drive positions" do
+    loc = 1_700_000_000_000
+    top = loc + 30_000
 
     dynamic = %{
       "lastUpdatedAt" => top,

@@ -433,15 +433,20 @@ defmodule HimaApi.State do
     ]) || System.system_time(:millisecond)
   end
 
-  # 位置用“最新可用的时间戳”，避免顶层 lastUpdatedAt 比 location/GPS
-  # 时间旧时，TeslaMate 的 equal-timestamp dedupe 把新位置当成重复点。
+  # 位置用 location/GPS 自己的时间戳，而不是顶层/vehicleStatus 的时间戳：
+  # HIMA 云端在行驶时顶层速度和里程可能 1–5 秒更新一次，但 location/GPS
+  # 实际约 30 秒才更新一次。若用顶层时间戳，TeslaMate 会不断插入坐标
+  # 完全相同的“位置点”，路径精度并不会提高。
   defp position_timestamp(dynamic, loc, vs) do
     latest_timestamp([
-      dynamic["lastUpdatedAt"],
       loc["lastUpdatedAt"],
-      loc["gpsTime"],
-      vs["lastUpdatedAt"]
-    ]) || timestamp(dynamic, loc, vs)
+      loc["gpsTime"]
+    ]) ||
+      latest_timestamp([
+        dynamic["lastUpdatedAt"],
+        vs["lastUpdatedAt"]
+      ]) ||
+      timestamp(dynamic, loc, vs)
   end
 
   defp latest_timestamp(values) do

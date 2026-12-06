@@ -439,8 +439,15 @@ defmodule TeslaMate.Vehicles.Vehicle do
             # too; a backend may update lat/lon/odometer while leaving its
             # top-level timestamp behind.
             if hima_backend?() and same_position?(vehicle, data.last_response) do
-              {:keep_state, %{data | last_used: data.deps.clock.utc_now()},
-               [broadcast_fetch(false), schedule_fetch(driving_interval(), data)]}
+              # 位置（经纬度）没变，但速度/电量等字段可能已经更新：
+              # 只刷新 summary，不插入重复坐标的 position。
+              {:keep_state,
+               %Data{
+                 data
+                 | last_used: data.deps.clock.utc_now(),
+                   last_response: vehicle,
+                   shown: observe_poll(vehicle, data)
+               }, [broadcast_fetch(false), schedule_fetch(driving_interval(), data)]}
             else
               {:keep_state,
                %Data{data | last_response: vehicle, shown: observe_poll(vehicle, data)},
@@ -2429,14 +2436,10 @@ defmodule TeslaMate.Vehicles.Vehicle do
   end
 
   defp same_position?(
-         %Vehicle{drive_state: %Drive{} = a_drive, vehicle_state: %VehicleState{} = a_state},
-         %Vehicle{drive_state: %Drive{} = b_drive, vehicle_state: %VehicleState{} = b_state}
+         %Vehicle{drive_state: %Drive{latitude: lat, longitude: lon, heading: heading}},
+         %Vehicle{drive_state: %Drive{latitude: lat2, longitude: lon2, heading: heading2}}
        ) do
-    a_drive.latitude == b_drive.latitude and
-      a_drive.longitude == b_drive.longitude and
-      a_drive.heading == b_drive.heading and
-      a_drive.speed == b_drive.speed and
-      a_state.odometer == b_state.odometer
+    lat == lat2 and lon == lon2 and heading == heading2
   end
 
   defp same_position?(_, _), do: false
