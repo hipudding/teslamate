@@ -1178,11 +1178,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
 
     {:ok, attrs} = identify(vehicle)
 
-    # HIMA: identify/1 derives Tesla-style metadata from vehicle_config, which
-    # is nil for HIMA. Writing those nils would erase the model/color/trim that
-    # the vehicle list sync filled from the HIMA management API.
-    attrs = if hima_backend?(), do: drop_nil_profile_attrs(attrs), else: attrs
-
     opts =
       case data do
         %Data{import?: true} -> [preload: []]
@@ -2450,12 +2445,6 @@ defmodule TeslaMate.Vehicles.Vehicle do
   defp same_position?(_, _), do: false
 
   defp hima_backend?, do: TeslaMate.VehicleApi.backend() == HimaApi.Adapter
-
-  @car_profile_attrs ~w(model trim_badging marketing_name exterior_color wheel_type spoiler_type)a
-
-  defp drop_nil_profile_attrs(attrs) do
-    Map.reject(attrs, fn {key, value} -> is_nil(value) and key in @car_profile_attrs end)
-  end
 
   defp streaming?(%Data{stream_pid: pid}), do: is_pid(pid) and Process.alive?(pid)
 
