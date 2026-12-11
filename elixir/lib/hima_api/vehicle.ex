@@ -12,7 +12,7 @@ defmodule HimaApi.Vehicle do
 
   alias TeslaApi.{Auth, Error}
   alias TeslaApi.Vehicle, as: TV
-  alias HimaApi.{Omp, State, LastKnown}
+  alias HimaApi.{Omp, State, LastKnown, CarProfile}
   alias HimaApi.Auth, as: HimaAuth
 
   require Logger
@@ -26,7 +26,7 @@ defmodule HimaApi.Vehicle do
     with {:ok, bundle} <- HimaAuth.parse_bundle(raw) do
       case vehicle_from_bundle(bundle) do
         %TV{} = vehicle ->
-          {:ok, [enrich_profile(vehicle, bundle)]}
+          {:ok, [vehicle |> enrich_profile(bundle) |> CarProfile.remember()]}
 
         nil ->
           list_from_cloud(bundle)
@@ -42,6 +42,7 @@ defmodule HimaApi.Vehicle do
          {:ok, dynamic} <- fetch_dynamic(bundle, id) do
       vehicle =
         State.build(vehicle_from_id(bundle, id), dynamic)
+        |> CarProfile.fill()
         |> LastKnown.apply()
 
       {:ok, maybe_minimal_asleep(vehicle)}
@@ -77,7 +78,7 @@ defmodule HimaApi.Vehicle do
       {:ok, items} when is_list(items) ->
         items = Enum.map(items, &vehicle_from_item(&1, bundle))
         vehicle = select(items, bundle)
-        {:ok, [enrich_profile(vehicle, bundle)]}
+        {:ok, [vehicle |> enrich_profile(bundle) |> CarProfile.remember()]}
 
       {:error, reason} ->
         normalize_error({:error, reason})
